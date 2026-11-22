@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bridge Translator</title>
+<meta name="description" content="Given a structured translation of the auction instead of the raw record, a small local LLM explains three times as many Bridge bid meanings. Results on 40 real BBO vugraph boards.">
+<style>
+  :root {
+    --bg: #faf9f5; --ink: #1b1b19; --ink-2: #55544e; --ink-3: #8a887f; --rule: #e1ded4;
+    --panel: #ffffff; --accent: #2a78d6; --base: #9a978d; --suit-red: #c0272d;
+    --ok: #2f7a3e; --bad: #b23a2a; --part: #9a6b00; --code: #f1eee6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161614; --ink: #ecebe5; --ink-2: #b4b2a8; --ink-3: #85837a; --rule: #34332e;
+      --panel: #1e1e1b; --accent: #3987e5; --base: #77756c; --suit-red: #f0716f;
+      --ok: #7cc48a; --bad: #ec8b7b; --part: #e0b050; --code: #23231f;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 18px/1.62 Charter, "Iowan Old Style", Georgia, serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 56px 16px 72px; }
+  .sans { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  h1 { font: 700 2.1rem/1.15 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: -0.015em; margin: 0 0 18px; }
+  h2 { font: 650 1.2rem/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 56px 0 10px; }
+  h2 .n { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
+  p { margin: 0 0 14px; }
+  a { color: var(--accent); }
+  .lede { font-size: 1.15rem; }
+  .meta { font: 14px/1.5 system-ui, sans-serif; color: var(--ink-2); margin: 18px 0 0; }
+  .meta a { margin-right: 14px; font-weight: 600; text-decoration: none; }
+  .meta a:hover { text-decoration: underline; }
+  .h { color: var(--suit-red); }
+  .small { font-size: 0.86rem; color: var(--ink-2); }
+
+  /* Auction diagram: the notation Bridge players already read */
+  .board { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; margin: 20px 0 8px; }
+  table.auction { border-collapse: collapse; font: 15px/1 ui-monospace, "SF Mono", Menlo, monospace; }
+  table.auction th { font: 600 12px/1 system-ui, sans-serif; color: var(--ink-3); text-transform: uppercase;
+    letter-spacing: 0.06em; padding: 0 0 10px; text-align: left; width: 64px; }
+  table.auction td { padding: 7px 0; width: 64px; }
+  table.auction td.x { color: var(--ink-3); }
+  table.auction sup { color: var(--ink-3); font-size: 11px; }
+  .result { font: 14px/1.55 system-ui, sans-serif; color: var(--ink-2); max-width: 300px; }
+  .result b { color: var(--ink); font-weight: 600; }
+
+  /* Call -> AL line alignment */
+  .align { width: 100%; border-collapse: collapse; margin: 8px 0 6px; font: 13.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+  .align td { padding: 6px 10px 6px 0; border-top: 1px solid var(--rule); vertical-align: top; }
+  .align td:first-child { width: 92px; white-space: nowrap; }
+  .align td:nth-child(2) { width: 24px; color: var(--ink-3); }
+  .align .al { color: var(--ink); overflow-wrap: anywhere; }
+  .align .al b { color: var(--accent); font-weight: 600; }
+
+  /* Call-by-call comparison */
+  .calls { margin: 18px 0 8px; border-top: 1px solid var(--rule); }
+  .call { display: grid; grid-template-columns: 96px 1fr; gap: 6px 18px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
+  .call .bid { font: 600 15px/1.3 ui-monospace, "SF Mono", Menlo, monospace; padding-top: 2px; }
+  .call .bid .role { display: block; font: 12px/1.3 system-ui, sans-serif; color: var(--ink-3); font-weight: 400; margin-top: 4px; }
+  .call dl { margin: 0; display: grid; grid-template-columns: 92px 1fr; gap: 6px 12px; font-size: 0.95rem; line-height: 1.5; }
+  .call dt { font: 600 12px/1.9 system-ui, sans-serif; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+  .call dd { margin: 0; }
+  .call dd.truth { color: var(--ink); }
+  .call dd q { color: var(--ink-2); quotes: "“" "”"; }
+  .v { font: 600 12px/1 system-ui, sans-serif; white-space: nowrap; margin-left: 6px; }
+  .v.ok { color: var(--ok); } .v.bad { color: var(--bad); } .v.part { color: var(--part); }
+  @media (max-width: 560px) {
+    .call { grid-template-columns: 1fr; }
+    .call dl { grid-template-columns: 1fr; gap: 2px; }
+    .call dt { margin-top: 8px; }
+  }
+
+  /* Dumbbell chart */
+  figure { margin: 22px 0 10px; }
+  .chart svg { width: 100%; max-width: 560px; height: auto; display: block; overflow: visible; }
+  .chart text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .t1 { fill: var(--ink); } .t2 { fill: var(--ink-2); } .t3 { fill: var(--ink-3); }
+  .grid { stroke: var(--rule); stroke-width: 1; }
+  .ref { stroke: var(--ink-3); stroke-width: 1.5; }
+  .link { stroke: var(--accent); stroke-width: 2; opacity: 0.45; }
+  .dot-raw { fill: var(--bg); stroke: var(--base); stroke-width: 2; }
+  .dot-al { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+  .legend { font: 13px/1.4 system-ui, sans-serif; color: var(--ink-2); display: flex; gap: 18px; flex-wrap: wrap; margin: 0 0 6px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; }
+  .legend .lr { border: 2px solid var(--base); }
+  .legend .la { background: var(--accent); }
+  figcaption { font: 13.5px/1.5 system-ui, sans-serif; color: var(--ink-2); margin-top: 10px; }
+
+  .side { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 18px 0 6px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+  .side div { padding: 12px 14px 12px 0; font: 14px/1.45 system-ui, sans-serif; color: var(--ink-2); }
+  .side b { display: block; font-size: 15px; color: var(--ink); font-weight: 600; margin-bottom: 2px; }
+  @media (max-width: 560px) { .side { grid-template-columns: 1fr; } .side div + div { border-top: 1px solid var(--rule); } }
+
+  details { margin: 14px 0; font: 14px/1.5 system-ui, sans-serif; }
+  summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+  .tbl { overflow-x: auto; margin-top: 10px; }
+  .tbl table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  .tbl th, .tbl td { padding: 7px 10px; border-bottom: 1px solid var(--rule); text-align: right; white-space: nowrap; }
+  .tbl th:first-child, .tbl td:first-child { text-align: left; white-space: normal; }
+  .tbl th { color: var(--ink-3); font-weight: 600; font-size: 12.5px; }
+
+  ul { padding-left: 1.2em; margin: 0 0 14px; } li { margin-bottom: 6px; }
+  code { font: 0.86em ui-monospace, "SF Mono", Menlo, monospace; background: var(--code); padding: 1px 4px; border-radius: 3px; }
+  footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--rule); font: 13.5px/1.6 system-ui, sans-serif; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Teaching a small LLM to explain a Bridge auction</h1>
+  <p class="lede">A beginner can't read <span class="mono">1<span class="h">♥</span> – (2<span class="h">♥</span>) – 3<span class="h">♥</span></span> because the meaning isn't written down. I wrote a parser that turns a game record into a small structured language that labels each call with its role and conventional meaning. Given that instead of the raw record, the same local Qwen3-4B model explained <b>63% of bid meanings instead of 21%</b> on 40 real boards from top-level events, with no loss of factual accuracy.</p>
+  <p class="meta"><a href="Translating_Bridge.pdf">Read the paper (PDF)</a><a href="https://github.com/Shen-42/bridge-translator">Code and data on GitHub</a></p>
+
+  <h2><span class="n">1</span>One real auction</h2>
+  <p>Board 1 of the test set, from a BBO vugraph broadcast. North deals.</p>
+  <div class="board">
+    <table class="auction" aria-label="Auction">
+      <thead><tr><th>West</th><th>North</th><th>East</th><th>South</th></tr></thead>
+      <tbody>
+        <tr><td class="x">–</td><td>Pass</td><td>Pass</td><td>1<span class="h">♥</span></td></tr>
+        <tr><td>2<span class="h">♥</span><sup>!</sup></td><td>3<span class="h">♥</span></td><td>4♠</td><td>5<span class="h">♥</span></td></tr>
+        <tr><td>Dbl</td><td>Pass</td><td>Pass</td><td>Pass</td></tr>
+      </tbody>
+    </table>
+    <div class="result"><b>5<span class="h">♥</span> doubled by South.</b> West leads the ♠A, North ruffs. South takes 9 tricks and goes down two. <sup>!</sup>&nbsp;= alerted.</div>
+  </div>
+
+  <p>The parser rewrites each call as one line. Each line names the call's role in the auction (opening, overcall, response, advance, rebid) and what it shows, as far as the rules know.</p>
+  <table class="align" aria-label="Calls and their artificial-language lines">
+    <tr><td>South 1<span class="h">♥</span></td><td>→</td><td class="al"><b>OPEN</b>(South, 1H, suit_opening, seat=3)</td></tr>
+    <tr><td>West 2<span class="h">♥</span>!</td><td>→</td><td class="al"><b>OVERCALL</b>(West, 2H, artificial)</td></tr>
+    <tr><td>North 3<span class="h">♥</span></td><td>→</td><td class="al"><b>RESPOND</b>(North, 3H, raise)</td></tr>
+    <tr><td>East 4♠</td><td>→</td><td class="al"><b>ADVANCE</b>(East, 4S, new_suit)</td></tr>
+    <tr><td>South 5<span class="h">♥</span></td><td>→</td><td class="al"><b>REBID</b>(South, 5H, agreed_suit)</td></tr>
+    <tr><td>West Dbl</td><td>→</td><td class="al"><b>DOUBLE</b>(West, penalty)</td></tr>
+  </table>
+  <p class="small">The full translation also lists each hand's points and shape, the passes, the contract, the opening lead and the result.</p>
+
+  <p style="margin-top:22px">Then I asked Qwen3-4B to explain the board for a beginner, with identical instructions, once given the raw record and once given the translation. Below is what it said about the four calls that carry a meaning a beginner needs.</p>
+
+  <div class="calls">
+    <div class="call">
+      <div class="bid">South 1<span class="h">♥</span><span class="role">3rd-seat opening</span></div>
+      <dl>
+        <dt>Means</dt><dd class="truth">An opening in third seat, which can be light: South has only 10 points but six hearts.</dd>
+        <dt>Raw input</dt><dd><q>showing they had at least one heart</q> <span class="v bad">✗ wrong</span></dd>
+        <dt>Translated</dt><dd><q>a moderate hand with 9 high card points and a balanced shape</q> <span class="v bad">✗ wrong</span> <span class="small">South is 10 points with 4-6-3-0. The model took North's numbers.</span></dd>
+      </dl>
+    </div>
+    <div class="call">
+      <div class="bid">West 2<span class="h">♥</span>!<span class="role">Michaels cue-bid</span></div>
+      <dl>
+        <dt>Means</dt><dd class="truth">Bidding the opponents' suit shows a two-suiter: five spades and a five-card minor.</dd>
+        <dt>Raw input</dt><dd><q>meant they had at least two hearts</q> <span class="v bad">✗ wrong</span></dd>
+        <dt>Translated</dt><dd><q>an artificial overcall of two hearts, not showing strength in hearts but signaling a different kind of hand</q> <span class="v part">◐ partly</span> <span class="small">Right that it isn't about hearts, but it never says which suits.</span></dd>
+      </dl>
+    </div>
+    <div class="call">
+      <div class="bid">North 3<span class="h">♥</span><span class="role">raise</span></div>
+      <dl>
+        <dt>Means</dt><dd class="truth">A raise: support for partner's hearts.</dd>
+        <dt>Raw input</dt><dd><q>showing they had a strong hand in hearts</q> <span class="v bad">✗ wrong</span> <span class="small">North has 9 points.</span></dd>
+        <dt>Translated</dt><dd><q>raising the heart suit</q> <span class="v ok">✓ right</span></dd>
+      </dl>
+    </div>
+    <div class="call">
+      <div class="bid">West Dbl<span class="role">penalty</span></div>
+      <dl>
+        <dt>Means</dt><dd class="truth">For penalty: West expects 5<span class="h">♥</span> to fail.</dd>
+        <dt>Raw input</dt><dd><q>they were not happy with the contract and wanted to make it more difficult for the opponents</q> <span class="v bad">✗ vague</span></dd>
+        <dt>Translated</dt><dd><q>a penalty double</q> <span class="v ok">✓ right</span></dd>
+      </dl>
+    </div>
+  </div>
+  <p class="small">These are my readings. The automatic scorer used for the results below is stricter: on this board it credits 0 of 4 meanings for raw input and 1 of 4 for translated input. Both outputs also get the result wrong. The translated one says South <q>successfully made the contract</q>.</p>
+
+  <h2><span class="n">2</span>Across 40 real boards</h2>
+  <p>The same pattern holds across the test set. The 40 boards come from national and international team events, and none of their auction patterns appeared while I wrote the rules. They are contested auctions with overcalls, doubles, slams, Multi 2♦ and strong clubs.</p>
+
+  <figure class="chart">
+    <div class="legend"><span><i class="lr"></i>Given the raw record</span><span><i class="la"></i>Given the translation</span></div>
+    <svg viewBox="0 0 460 150" role="img" aria-labelledby="chart-title chart-desc">
+      <title id="chart-title">Share of annotated bid meanings explained</title>
+      <desc id="chart-desc">Qwen3-4B: 21% with the raw record, 63% with the translation. Qwen3-1.7B: 5% raw, 31% translated. Reference lines: template generator 64%, literal baseline 3%.</desc>
+      <!-- x scale: 0% at 100, 100% at 440 (3.4 per %) -->
+      <g class="grid"><line x1="100.0" y1="26" x2="100.0" y2="118"/><line x1="185.0" y1="26" x2="185.0" y2="118"/><line x1="270.0" y1="26" x2="270.0" y2="118"/><line x1="355.0" y1="26" x2="355.0" y2="118"/><line x1="440.0" y1="26" x2="440.0" y2="118"/></g>
+      <g class="t3" font-size="12" text-anchor="middle"><text x="100.0" y="136">0%</text><text x="185.0" y="136">25%</text><text x="270.0" y="136">50%</text><text x="355.0" y="136">75%</text><text x="440.0" y="136">100%</text></g>
+      <line class="ref" x1="319.0" y1="26" x2="319.0" y2="118"/>
+      <text class="t2" x="319.0" y="17" font-size="12" text-anchor="middle">Template 64%</text>
+      <line class="ref" x1="111.2" y1="26" x2="111.2" y2="118" opacity="0.6"/>
+      <text class="t3" x="111.2" y="17" font-size="12" text-anchor="middle">Literal 3%</text>
+      <text class="t1" x="0" y="58" font-size="14" font-weight="600">Qwen3-4B</text>
+      <line class="link" x1="178.1" y1="53" x2="307.5" y2="53"/>
+      <circle class="dot-raw" cx="172.1" cy="53" r="6"><title>Qwen3-4B, raw record: 21%</title></circle>
+      <circle class="dot-al" cx="314.5" cy="53" r="7"><title>Qwen3-4B, translation: 63%</title></circle>
+      <text class="t2" x="172.1" y="77" font-size="13" text-anchor="middle">21%</text>
+      <text class="t1" x="308.5" y="77" font-size="13" font-weight="600" text-anchor="end">63%</text>
+      <text class="t1" x="0" y="100" font-size="14" font-weight="600">Qwen3-1.7B</text>
+      <line class="link" x1="123.0" y1="95" x2="198.4" y2="95"/>
+      <circle class="dot-raw" cx="117.0" cy="95" r="6"><title>Qwen3-1.7B, raw record: 5%</title></circle>
+      <circle class="dot-al" cx="205.4" cy="95" r="7"><title>Qwen3-1.7B, translation: 31%</title></circle>
+      <text class="t2" x="127.0" y="114" font-size="13">5%</text>
+      <text class="t1" x="205.4" y="114" font-size="13" font-weight="600" text-anchor="middle">31%</text>
+    </svg>
+    <figcaption>Share of 105 annotated bid meanings that each output explains. Paired bootstrap 95% CI for the gain: +31 to +53 points (4B), +16 to +36 points (1.7B). Per board, the 4B model does better with the translation on 28 boards and worse on none.</figcaption>
+  </figure>
+
+  <div class="side">
+    <div><b>Facts unchanged</b>0.90 → 0.90 for 4B, 0.82 → 0.80 for 1.7B. Both intervals include zero.</div>
+    <div><b>No invented bids</b>Only 1.7B on raw input ever mentioned a call that wasn't made, in 3 of 40 outputs.</div>
+    <div><b>A template ties</b>A fixed template reading the same translation explains 64%. That isn't significantly different from 4B.</div>
+  </div>
+
+  <details>
+    <summary>Full results table</summary>
+    <div class="tbl">
+      <table>
+        <thead><tr><th>Approach</th><th>Facts</th><th>Meanings</th><th>Invented bids</th><th>Reading grade</th><th>chrF</th></tr></thead>
+        <tbody>
+          <tr><td>Qwen3-4B, raw record</td><td>0.90</td><td>0.21</td><td>0.00</td><td>7.5</td><td>40.5</td></tr>
+          <tr><td>Qwen3-4B, translation</td><td>0.90</td><td>0.63</td><td>0.00</td><td>8.1</td><td>41.7</td></tr>
+          <tr><td>Qwen3-1.7B, raw record</td><td>0.82</td><td>0.05</td><td>0.07</td><td>5.1</td><td>41.8</td></tr>
+          <tr><td>Qwen3-1.7B, translation</td><td>0.80</td><td>0.31</td><td>0.00</td><td>5.7</td><td>42.4</td></tr>
+          <tr><td>Template from translation</td><td>1.00</td><td>0.64</td><td>0.00</td><td>3.5</td><td>52.1</td></tr>
+          <tr><td>Literal baseline (“North bids 1NT.”)</td><td>0.86</td><td>0.03</td><td>0.00</td><td>0.5</td><td>36.3</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small" style="margin-top:10px">Facts: opener, contract, declarer, lead, tricks and auction order, each stated in the right role. Meanings: annotated bid meanings explained. Invented bids: calls mentioned that never happened, per output. Reading grade: Flesch–Kincaid, lower is easier. chrF: similarity to the reference explanation.</p>
+  </details>
+
+  <h2><span class="n">3</span>Why it stops at two-thirds</h2>
+  <p>The model adds very little Bridge knowledge of its own. Given the translation, it mostly puts the labels into sentences. Given the raw record, it guesses, and its guesses read the call literally: <q>2<span class="h">♥</span></q> means hearts and <q>double</q> means displeasure. So the explanation can only be as good as the translation, and the translation is only as good as my rules.</p>
+  <p>The rules assume a simple Standard American system. Most of the meanings that are still missed come from conventions they don't model: Multi 2♦, the weak no-trump, strong club systems, and alerted calls whose meaning depends on the partnership. Board 1 shows that limit too. The rules know West's 2<span class="h">♥</span> is artificial but not which two suits it shows, so neither does the model.</p>
+
+  <h2><span class="n">4</span>What to be careful about</h2>
+  <ul>
+    <li><b>The references were drafted by an LLM.</b> Claude wrote the 40 reference explanations and meaning annotations from the raw records before any system ran on them. I reviewed every one, but a second Bridge player hasn't checked them.</li>
+    <li><b>Scoring is automatic.</b> Facts and meanings are scored by matching words, not by people.</li>
+    <li><b>Only two small local models were tested.</b> Larger models know more Bridge and may need the translation less.</li>
+  </ul>
+
+  <footer>Kevin Chen · NYU, Natural Language Processing · <a href="Translating_Bridge.pdf">Paper</a> · <a href="https://github.com/Shen-42/bridge-translator">Code and data</a>. Hand records from BBO vugraph archives. Models run locally with Ollama.</footer>
+</main>
+</body>
+</html>
