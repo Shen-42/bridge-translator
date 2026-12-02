@@ -1,57 +1,43 @@
 # Bridge Translator
 
-Bridge Translator turns short Bridge game records into plain English that a beginner can follow.
+[![Results site](https://img.shields.io/badge/results-shen--42.github.io-2ea44f)](https://shen-42.github.io/bridge-translator/)
+[![Paper](https://img.shields.io/badge/paper-PDF-blue)](paper/Translating_Bridge.pdf)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-Bridge players write down games in a compact shorthand. A line like `North 1NT - East Pass - South 3NT` tells an experienced player a lot about each hand, but a newcomer sees only letters and numbers. This project reads that shorthand and explains it in full sentences.
+**Can a beginner read a Bridge game record?** Bridge Translator takes the shorthand players use, like `North 1NT - East Pass - South 3NT`, and explains it in plain English: who bid what, what each bid says about the hand, the final contract, and the opening lead.
 
-## Why I built this
+**[See the results](https://shen-42.github.io/bridge-translator/)** or read [the paper](paper/Translating_Bridge.pdf).
+
+## Why this exists
 
 Bridge notation is short because experienced players already know what each bid implies. A beginner doesn't, so reading a game record means looking up every bid. I wanted to see whether a program could fill in that missing knowledge.
 
-The project also tests an idea from language processing: whether translation gets more accurate when you first convert the input into a simple, structured in-between format instead of going straight from shorthand to English. In this project, that in-between format is a small "artificial language" I designed for Bridge.
+It also tests an idea from language processing: does translation get better if you first rewrite the input into a simple, structured in-between format instead of going straight from shorthand to English? Here that format is a small artificial language I designed for Bridge. On 40 real boards from BBO vugraph broadcasts, giving a local language model the artificial language instead of the raw shorthand roughly tripled how many bid meanings it explained (0.21 to 0.63 for Qwen3 4B, 0.05 to 0.31 for Qwen3 1.7B), with no loss of facts.
 
-## How it works
+## What it does
 
-The program works in three steps:
-
-1. **Read** the Bridge record and pick out each event (who bid what, the final contract, the first card played).
-2. **Rewrite** each event in the artificial language, adding what the bid usually means. For example, `1NT` becomes `OPEN(North, 1NT, balanced, 15-17_HCP)`. Each bid is labelled by who makes it (opening, response, overcall, advance, rebid), openings note third or fourth seat, and each double is classified from the auction as takeout, negative, responsive, penalty, or lead-directing.
-3. **Write** English sentences from the artificial language.
-
-Because each step is separate, a wrong output can be traced back to the step that caused it.
-
-## Example
-
-Running the demo translates a Bridge record like this:
+- **Reads a game record** and picks out each event: every call, the final contract, and the opening lead.
+- **Says what each bid means.** `1NT` becomes `OPEN(North, 1NT, balanced, 15-17_HCP)`. Bids are labelled by role (opening, response, overcall, advance, rebid), openings note third or fourth seat, and doubles are classified as takeout, negative, responsive, penalty, or lead-directing.
+- **Writes English**, either from a template or by handing the artificial language to a local language model.
+- **Shows where it went wrong.** Each step is separate, so a bad sentence can be traced to the step that caused it.
 
 ```text
-Input:
-  Auction: North 1NT - East Pass - South 3NT - West Pass - North Pass - East Pass
-  Contract: 3NT by North
-  Opening lead: West S4
+Input:     North 1NT - East Pass - South 3NT - West Pass - North Pass - East Pass
+           Contract: 3NT by North    Opening lead: West S4
 
 Artificial language:
-  OPEN(North, 1NT, balanced, 15-17_HCP)
-  PASS(East)
-  RAISE_TO_GAME(South, 3NT)
-  PASS(West)
-  PASS(North)
-  PASS(East)
-  CONTRACT(3NT, declarer=North)
-  LEAD(West, S4)
+           OPEN(North, 1NT, balanced, 15-17_HCP)  PASS(East)  RAISE_TO_GAME(South, 3NT) ...
+           CONTRACT(3NT, declarer=North)  LEAD(West, S4)
 
-English:
-  North opens 1NT, showing a balanced hand with about 15-17 high-card points.
-  East passes. South raises directly to 3NT, which is a game-level no-trump
-  contract. West passes. North passes. East passes. The final contract is 3NT
-  by North. West leads the four of spades to begin the play.
+English:   North opens 1NT, showing a balanced hand with about 15-17 high-card points.
+           East passes. South raises directly to 3NT, which is a game-level no-trump
+           contract. ... The final contract is 3NT by North. West leads the four of
+           spades to begin the play.
 ```
 
 ## Results
 
-The main question is whether a language model explains a Bridge record better when it is given the artificial language instead of the raw shorthand. I tested two local Qwen3 models with the same instructions, plus the template generator and three baselines.
-
-The main test set is **40 real boards** from BBO vugraph broadcasts of national and international team events (`data/real_test.json`). Every board's auction pattern is absent from the training data and from the boards used to write the rules. These are contested auctions with overcalls, doubles, slams, and conventions such as Multi 2D and strong clubs.
+The main test set is 40 real boards from national and international team events (`data/real_test.json`). None of their auction patterns appear in the training data or in the boards used to write the rules, and they include overcalls, doubles, slams, and conventions such as Multi 2D and strong clubs.
 
 | Approach | Facts stated | Meanings explained | Invented bids | Reading grade | chrF |
 |---|---:|---:|---:|---:|---:|
@@ -62,109 +48,57 @@ The main test set is **40 real boards** from BBO vugraph broadcasts of national 
 | Template from artificial language | 1.00 | 0.64 | 0.00 | 3.5 | 52.1 |
 | Literal baseline ("North bids 1NT.") | 0.86 | 0.03 | 0.00 | 0.5 | 36.3 |
 
-With the same model and instructions, the artificial language roughly triples the share of bid meanings explained (0.21 to 0.63 for the 4B model, 0.05 to 0.31 for the 1.7B model) without losing facts. The template generator still explains as much as the best model and states every fact, but even it explains only about two thirds of the meanings on real auctions, because real pairs play conventions the rules do not know.
+The template states every fact, but even it explains only about two thirds of the meanings, because real pairs play conventions the rules don't know. On the 15-example synthetic test set the same pattern holds (4B: 0.17 to 0.83), though template scores there are inflated because the references follow the template wording.
 
-On the 15-example synthetic test set the same pattern holds (4B: 0.17 to 0.83 meanings explained), but the synthetic references follow the template wording, so template scores there are inflated. Full tables are printed by `python scripts/run_test.py` and saved in `reports/`.
+*Facts*: opener, contract, declarer, lead, tricks, and auction order stated in the right role. *Meanings*: annotated meanings explained, e.g. "West's 2H is a Michaels cue-bid". *Invented bids*: calls mentioned that never happened (lower is better). *Reading grade*: Flesch–Kincaid (lower is easier). *chrF*: similarity to the reference explanation.
 
-## Requirements
+## Run it locally
 
-- Python 3.9 or newer
-- Git
-- For evaluation: `pip install -r requirements.txt` (sacrebleu, for BLEU and chrF)
-- Optional, to regenerate language-model outputs: [Ollama](https://ollama.com) with `qwen3:4b-instruct` and `qwen3:1.7b`
-
-The translator itself uses only the Python standard library. No API keys are needed: the language models run locally, and their outputs are saved in `reports/llm_outputs/`, so evaluation works offline.
-
-## Clone and run
-
-1. Clone the repository and move into it:
-
-   ```bash
-   git clone https://github.com/Shen-42/bridge-translator.git
-   cd bridge-translator
-   ```
-
-2. (Optional) Create and activate a virtual environment:
-
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate        # macOS / Linux
-   .venv\Scripts\activate           # Windows
-   ```
-
-3. Run the demo from the repository root:
-
-   ```bash
-   python scripts/demo.py
-   ```
-
-   This prints the input record, its artificial-language version, and the English translation.
-
-All paths in the scripts are relative to the repository root, so run the commands from the `bridge-translator/` folder.
-
-## Run the tests
-
-The evaluation scripts score every approach on the synthetic set and on the real BBO set.
-
-Run on the test sets (the numbers reported above):
+You need Python 3.9+. The translator uses only the standard library, and no API keys are needed.
 
 ```bash
-python scripts/run_test.py          # scores saved language-model outputs
-python scripts/run_test.py --llm    # also generates any missing outputs with Ollama
+git clone https://github.com/Shen-42/bridge-translator.git
+cd bridge-translator
+python scripts/demo.py               # translate a sample record
 ```
 
-Run on the development sets (used while writing the rules):
+To reproduce the scores:
 
 ```bash
-python scripts/run_dev.py
-```
-
-Each script prints a score table per split. Saved outputs and summaries are in `reports/`.
-
-Metrics:
-
-| Metric | What it measures |
-|---|---|
-| facts | Key facts (opener, contract, declarer, lead, tricks, auction order) stated in the right role |
-| meaning | Annotated meanings explained, e.g. "West's 2H is a Michaels cue-bid" |
-| unsup. | Bids the output mentions that never happened (hallucination check; lower is better) |
-| FK | Flesch–Kincaid grade level (lower is easier to read) |
-| BLEU, chrF | Similarity to the reference explanation (sacrebleu) |
-
-Run the unit tests (parser, generator, and the legality checker, which also checks every record in `data/`):
-
-```bash
+pip install -r requirements.txt      # sacrebleu, for BLEU and chrF
+python scripts/run_test.py           # test sets, using saved model outputs
+python scripts/run_dev.py            # development sets
 PYTHONPATH=src python -m unittest discover -s tests
 ```
 
-## Repository layout
+The language-model outputs are saved in `reports/llm_outputs/`, so scoring works offline. To regenerate them, install [Ollama](https://ollama.com), pull `qwen3:4b-instruct` and `qwen3:1.7b`, and run `python scripts/run_test.py --llm`. Run everything from the repository root.
 
-```text
-bridge-translator/
-├── data/                  # synthetic train/dev/test and real BBO real_dev/real_test (JSON)
-├── src/bridge_translator/ # parser, artificial language, generators, evaluation
-├── scripts/               # demo, evaluation, and real-dataset builder
-├── tests/                 # unit tests (unittest)
-├── reports/               # saved outputs, summaries, and language-model outputs
-├── paper/                 # final paper (PDF) and LaTeX source
-└── examples/              # sample input and output
-```
+## Links
 
-## Known issues
+| | |
+| --- | --- |
+| Results site | https://shen-42.github.io/bridge-translator/ |
+| Paper (PDF) | [paper/Translating_Bridge.pdf](paper/Translating_Bridge.pdf) |
+| Paper source (LaTeX) | [paper/](paper/) |
+| Datasets (synthetic and real BBO) | [data/](data/) |
+| Saved outputs and score summaries | [reports/](reports/) |
+| Sample input and output | [examples/](examples/) |
+| Real-dataset builder | [scripts/build_real_dataset.py](scripts/build_real_dataset.py) |
 
-- **The real-data references were machine-drafted.** The 40 reference explanations and meaning annotations in `data/real_test.json` were written by Claude from the raw records, before any system was run on that split. I reviewed and approved every one, but a second Bridge player has not checked them.
-- **The synthetic dataset is small and hand-built.** It has 90 examples covering seven auction patterns, and its reference English follows the template wording, so template scores on it are inflated.
-- **Scores are automatic.** Facts and meanings are checked by matching words in sentences, not by people.
-- **Bidding rules are simple Standard American.** Real pairs play other systems: a 2C opening may be natural, 1C may be a strong club, and many alerted calls can only be described as "artificial". Vulnerability and scoring are ignored.
-- **Only small local models are tested.** Qwen3 4B and 1.7B run on a laptop; larger models may behave differently.
+## Limits
 
-## To do
+- **The real-data references were machine-drafted.** Claude wrote the 40 reference explanations and meaning annotations from the raw records before any system was run on that split. I reviewed every one, but a second Bridge player hasn't checked them yet.
+- **The synthetic dataset is small and hand-built:** 90 examples across seven auction patterns.
+- **Scoring is automatic.** Facts and meanings are checked by matching words, not by people. A study with Bridge players rating accuracy and beginners rating readability is still to do.
+- **The bidding rules are simple Standard American.** A natural 2C, a strong 1C, and many alerted calls can only be described as "artificial". Vulnerability and scoring are ignored.
+- **Only small local models were tested.** Larger models may behave differently.
 
-- [x] Compare real language models on shorthand input versus artificial-language input
-- [x] Add real game records to the dataset
-- [x] Review every real-data reference
-- [ ] Have a second Bridge player check the references
-- [ ] Run a study where Bridge players score accuracy and beginners score readability
-- [ ] Write a formal grammar for the artificial language so badly formed output is caught automatically
-- [ ] Add a reverse task: rebuild the original record from the English explanation
-- [x] Add unit tests for the parser and generators
+## Built with
+
+Python (standard library only for the translator), sacrebleu for BLEU and chrF, and Qwen3 run locally through Ollama. The paper is written in LaTeX with the ACL template.
+
+## Data and credits
+
+- Real game records from [Bridge Base Online](https://www.bridgebase.com) vugraph archives; the board IDs are listed in [data/real_sources.txt](data/real_sources.txt).
+- [Qwen3](https://github.com/QwenLM/Qwen3) models by the Qwen team, Alibaba Cloud.
+- Released under the [MIT License](LICENSE).
